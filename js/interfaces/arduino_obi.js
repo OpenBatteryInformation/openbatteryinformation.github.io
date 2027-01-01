@@ -138,10 +138,10 @@
         try {
           conn.clear();
           await conn.write(requestBytes);
-          if (requestBytes[2] === 0) {
-            return undefined;
-          }
+
+          // Read the response header even when the payload is empty.
           const response = await conn.read(expectedLength, 3000);
+
           debug.recv("<< " + hexDump(response.slice(2)));
           if (response.length === 0) {
             throw new Error(
@@ -159,7 +159,24 @@
                 ". The battery may not be seated correctly."
             );
           }
+
+          // Validate the response command identifier.
+          if (response[0] !== requestBytes[3]) {
+            throw new Error("Invalid response command.");
+          }
+
+          // Validate the declared payload length.
+          if (response[1] !== requestBytes[2]) {
+            throw new Error("Invalid response payload length.");
+          }
+
+          // Accept an empty payload after header validation.
+          if (requestBytes[2] === 0) {
+            return undefined;
+          }
+
           if (Array.from(response.slice(2)).every((b) => b === 0xff)) {
+
             throw new Error(
               "Invalid response: all bytes are 0xFF. The battery may not be communicating correctly."
             );

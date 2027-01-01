@@ -9,6 +9,7 @@
   /* Command definitions (start, len, rsp_len, cmd, data...) */
   const MODEL_CMD = [0x01, 0x02, 0x10, 0xcc, 0xdc, 0x0c];
   const READ_DATA_REQUEST = [0x01, 0x04, 0x1d, 0xcc, 0xd7, 0x00, 0x00, 0xff];
+  const LEGACY_READ_DATA_REQUEST = [0x01, 0x04, 0x1d, 0xcd, 0xd7, 0x00, 0x00, 0xff];
   const TESTMODE_CMD = [0x01, 0x03, 0x09, 0x33, 0xd9, 0x96, 0xa5];
   const LEDS_ON_CMD = [0x01, 0x02, 0x09, 0x33, 0xda, 0x31];
   const LEDS_OFF_CMD = [0x01, 0x02, 0x09, 0x33, 0xda, 0x34];
@@ -133,6 +134,26 @@
       return String.fromCharCode(...response.slice(2, 9));
     }
 
+    async function getLegacyModel() {
+      const response = await state.interface.request(LEGACY_READ_DATA_REQUEST, 1);
+      
+      const pack = u16le(response, 2);
+      const voltages = [4, 6, 8, 10, 12].map((o) => u16le(response, o));
+      const sum = voltages.reduce((a, b) => a + b, 0);
+
+      // Validate legacy voltage data before selecting the protocol.
+      if (
+        pack === 0 ||
+        voltages.some((v) => v === 0 || v > 5000) ||
+        Math.abs(pack - sum) > 100
+      ) {
+        throw new Error("Invalid legacy battery data.");
+      }
+
+      state.commandVersion = "LEGACY";
+      return "LEGACY";
+    }
+
     async function getF0513Model() {
       const response = await state.interface.request(F0513_MODEL_CMD);
       await state.interface.request(CLEAR_CMD);
@@ -179,12 +200,16 @@
           "Temperature Sensor 2": "",
         };
       } else {
-        const response = await state.interface.request(READ_DATA_REQUEST);
+        const response = await state.interface.request(
+          state.commandVersion === "LEGACY"
+            ? LEGACY_READ_DATA_REQUEST
+            : READ_DATA_REQUEST
+        );
         const vPack = u16le(response, 2) / 1000;
         const voltages = [4, 6, 8, 10, 12].map((o) => u16le(response, o) / 1000);
         const vDiff = Math.round((Math.max(...voltages) - Math.min(...voltages)) * 100) / 100;
-        const tCell = u16le(response, 16) / 100;
-        const tMosfet = u16le(response, 18) / 100;
+        const tCell = (u16le(response, 16) * 10 - 27315) / 100;
+        const tMosfet = (u16le(response, 18) * 10 - 27315) / 100;
         batteryData = {
           "Pack Voltage": vPack,
           "Cell 1 Voltage": voltages[0],
@@ -206,6 +231,7 @@
       if (!iface) return false;
       if (state.busy) return false;
       state.busy = true;
+      for (const key in buttons) buttons[key].disabled = true;
       try {
         /* static info */
         let response;
@@ -254,7 +280,7 @@
         state.commandVersion = null;
         let model = null;
         let lastException = null;
-        for (const command of [getModel, getF0513Model]) {
+        for (const command of [getModel, getLegacyModel, getF0513Model]) {
           try {
             model = await command();
             break;
@@ -301,6 +327,10 @@
 
     /* ---- function test ---- */
     async function onAllLedsOnClick() {
+      if (state.commandVersion === "LEGACY") {
+        modal("Limited", "This model only supports diagnostics");
+        return;
+      }
       const iface = getInterface();
       if (!iface) return;
       try {
@@ -316,6 +346,10 @@
     }
 
     async function onAllLedsOffClick() {
+      if (state.commandVersion === "LEGACY") {
+        modal("Limited", "This model only supports diagnostics");
+        return;
+      }
       const iface = getInterface();
       if (!iface) return;
       try {
@@ -336,6 +370,10 @@
 
     /* ---- reset ---- */
     async function onResetErrorsClick() {
+      if (state.commandVersion === "LEGACY") {
+        modal("Limited", "This model only supports diagnostics");
+        return;
+      }
       const iface = getInterface();
       if (!iface) return;
       try {
@@ -351,6 +389,10 @@
     }
 
     async function onResetMessageClick() {
+      if (state.commandVersion === "LEGACY") {
+        modal("Limited", "This model only supports diagnostics");
+        return;
+      }
       const iface = getInterface();
       if (!iface) return;
       await modal(
